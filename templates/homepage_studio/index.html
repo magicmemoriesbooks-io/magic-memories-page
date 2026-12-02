@@ -3552,6 +3552,10 @@
    function selectPageObject(el,productPart){
     const key=el&&el.getAttribute('data-homepage-movable-key');
     if(!key||!state.configLoaded||!state.frameReady)return;
+      if(!currentIsDesktop()&&key.indexOf('product-text-')===0){
+        const responsiveTarget=responsiveTextTargetFromElement(el);
+        if(responsiveTarget){selectResponsiveTextTarget(responsiveTarget);return}
+      }
      if(key.indexOf('product-text-')===0||key.indexOf('product-image-')===0)pageLayout()[key]=pageLayout()[key]||{x:0,y:0,width:null,height:null,button_y:0};
      const product=el.closest('[data-homepage-product-id]');
      const gallery=el.closest('.mmg-item[data-homepage-gallery-id]');
@@ -4020,10 +4024,9 @@
      bindMovableObjects();
      d.addEventListener('pointerdown',e=>{
        const faqButtonText=e.target.closest&&e.target.closest('[data-homepage-page-text-key="faq_button_label"]');
-        const productTextLayer=e.target.closest&&e.target.closest('[data-homepage-movable-key^="product-text-"]');
        if(!currentIsDesktop()&&canEditCurrentMode()&&state.configLoaded&&state.frameReady&&(e.button===undefined||e.button===0)){
          const target=responsiveTextTargetFromElement(e.target);
-           if(target&&!faqButtonText&&!productTextLayer){
+            if(target&&!faqButtonText){
            e.preventDefault();e.stopPropagation();
            if(responsiveTextIsLocked(target))return;
            selectResponsiveTextTarget(target);
@@ -4219,8 +4222,7 @@
        if(suppressCanvasClick){e.preventDefault();e.stopImmediatePropagation();suppressCanvasClick=false;return}
        if(e.target.closest&&e.target.closest('#mmg-lightbox'))return;
        if(!currentIsDesktop()){
-          const textLayer=e.target.closest&&e.target.closest('[data-homepage-movable-key^="product-text-"]');
-          const text=textLayer?null:responsiveTextTargetFromElement(e.target);
+           const text=responsiveTextTargetFromElement(e.target);
          if(text){e.preventDefault();e.stopPropagation();selectResponsiveTextTarget(text);return}
        }
        const block=e.target.closest&&e.target.closest('[data-homepage-block-id]');
