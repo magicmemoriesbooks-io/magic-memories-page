@@ -1532,3 +1532,84 @@ def test_christmas_ornaments_are_editable_per_language_in_tablet_studio(
     assert result["resizeHandle"] is True
     assert result["spanishAfter"] == result["spanishBefore"]
     assert result["englishAfter"] == result["englishBefore"] + 37
+
+
+def test_tablet_product_text_and_image_layers_are_editable_and_independent(
+    tmp_path, monkeypatch,
+):
+    import app as app_module
+
+    chromium = _chromium_binary()
+    config_path = tmp_path / "homepage-studio-tablet-product-layers.json"
+    source_path = (
+        Path(homepage_studio.__file__).resolve().parent.parent
+        / "data"
+        / "homepage_studio_config.json"
+    )
+    source_config = json.loads(source_path.read_text(encoding="utf-8"))
+    source_layout = source_config.get("draft") or source_config["published"]
+    document = homepage_studio._normalize_document(deepcopy(source_layout))
+    for mode in ("tablet", "tablet_large"):
+        document["responsive_reviews"][mode]["status"] = "review"
+
+    monkeypatch.setattr(homepage_studio, "_path", lambda: str(config_path))
+    monkeypatch.setitem(app_module.app.config, "TESTING", True)
+    homepage_studio.save_draft(document)
+    stored_config = json.loads(config_path.read_text(encoding="utf-8"))
+    for mode in ("tablet", "tablet_large"):
+        stored_config["draft"]["responsive_reviews"][mode]["status"] = "review"
+    config_path.write_text(json.dumps(stored_config), encoding="utf-8")
+
+    client = app_module.app.test_client()
+    with client.session_transaction() as session:
+        session["admin_logged_in"] = True
+        session["_csrf_token"] = "homepage-tablet-product-layer-test"
+        session["lang"] = "es"
+    assert client.get("/admin/book-studio/homepage-studio").status_code == 200
+    session_cookie = client.get_cookie(
+        app_module.app.config.get("SESSION_COOKIE_NAME", "session")
+    )
+    assert session_cookie
+
+    server = make_server("127.0.0.1", 0, app_module.app, threaded=True)
+    server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    server_thread.start()
+    try:
+        browser = subprocess.run(
+            [
+                "node",
+                str(Path(__file__).with_name("homepage_studio_browser_flow.cjs")),
+                chromium,
+                f"http://127.0.0.1:{server.server_port}",
+                session_cookie.value,
+                str(tmp_path / "chromium-tablet-product-layers-profile"),
+                "tablet-card-layer-editing",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=150,
+        )
+        if browser.returncode:
+            raise AssertionError(browser.stderr or browser.stdout)
+    finally:
+        server.shutdown()
+        server_thread.join(timeout=10)
+        server.server_close()
+
+    result = json.loads(browser.stdout.strip().splitlines()[-1])
+    assert result["spanishTitleAfter"]["y"] < result["spanishTitleBefore"]["y"] - 15
+    assert result["spanishTitleTopAfter"] < result["spanishTitleTopBefore"] - 15
+    assert result["spanishImage"]["x"] > 0
+    assert result["spanishImage"]["y"] > 0
+    assert result["spanishImageDelta"]["x"] > 0
+    assert result["spanishImageDelta"]["y"] > 0
+    assert result["imagePickerVisible"] is True
+    assert result["spanishLargeTitleAfter"]["y"] < result["spanishLargeTitleBefore"]["y"] - 15
+    assert result["englishTitleAfter"]["x"] > result["englishTitleBefore"]["x"] + 8
+    assert result["englishTitleEdited"] == "Tablet English edit verified"
+    assert result["englishInputAfterTyping"] == "Tablet English edit verified"
+    assert result["spanishTabletLargeY"] == result["spanishLargeTitleAfter"]["y"]
+    assert result["englishTabletLargeY"] == result["englishTitleAfter"]["y"]
+    assert result["reloadedCopy"] == "Tablet English edit verified"
+    assert result["reloadedY"] == result["englishTitleAfter"]["y"]
