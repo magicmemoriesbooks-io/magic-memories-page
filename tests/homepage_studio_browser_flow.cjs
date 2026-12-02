@@ -135,6 +135,11 @@ async function main() {
         width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false,
       });
     }
+    if (flowMode === "tablet-card-layer-editing") {
+      await cdp("Emulation.setDeviceMetricsOverride", {
+        width: 1600, height: 1200, deviceScaleFactor: 1, mobile: false,
+      });
+    }
     await cdp("Page.navigate", {
       url: `${origin}/admin/book-studio/homepage-studio`,
     });
@@ -161,6 +166,207 @@ async function main() {
       await require("./homepage_visual_manager.cjs")({
         cdp, evaluate, wait: waitFor, sleep, origin, output: profilePath,
       });
+      return;
+    }
+    if (flowMode === "tablet-card-layer-editing") {
+      let activeMode = "desktop";
+      const waitInside = async (mode, locale) => waitFor(
+        () => evaluate(`(() => {
+          const frame = document.querySelector("#hsStage");
+          const preview = frame?.contentDocument;
+          return document.querySelector("#hsViewportLabel")?.textContent.includes(
+            ${JSON.stringify(mode === "tablet" ? "Tablet 768" : "Tablet 1024")}
+          ) &&
+          document.querySelector("#hsLanguage")?.value === ${JSON.stringify(locale)} &&
+          preview?.documentElement?.dataset.homepageLayoutMode === ${JSON.stringify(mode)} &&
+          preview?.defaultView?.innerWidth === ${mode === "tablet" ? 768 : 1024} &&
+          frame?.src.includes("lang=" + ${JSON.stringify(locale)}) &&
+          !document.querySelector("#hsSave")?.disabled &&
+          !document.querySelector("#hsOverlay")?.classList.contains("visible");
+        })()`),
+        `${mode} ${locale} preview`,
+      );
+      const setMode = async mode => {
+        await evaluate(`document.querySelector('[data-mode="${mode}"]').click()`);
+        activeMode = mode;
+        await waitInside(mode, await evaluate(`document.querySelector("#hsLanguage").value`));
+      };
+      const setLanguage = async locale => {
+        await evaluate(`(() => {
+          const select = document.querySelector("#hsLanguage");
+          select.value = ${JSON.stringify(locale)};
+          select.dispatchEvent(new Event("change", {bubbles: true}));
+        })()`);
+        await waitInside(activeMode, locale);
+      };
+      const targetPoint = async selector => {
+        const point = await evaluate(`(() => {
+          const frame = document.querySelector("#hsStage");
+          const preview = frame?.contentDocument;
+          const element = preview?.querySelector(${JSON.stringify(selector)});
+          if (!frame || !preview || !element) throw new Error("Missing Tablet layer: " + ${JSON.stringify(selector)});
+          element.scrollIntoView({block: "center", inline: "center", behavior: "instant"});
+          const box = element.getBoundingClientRect();
+          const frameBox = frame.getBoundingClientRect();
+          const sx = frameBox.width / (preview.documentElement.clientWidth || preview.defaultView.innerWidth);
+          const sy = frameBox.height / (preview.documentElement.clientHeight || preview.defaultView.innerHeight);
+          return {
+            x: frameBox.left + (box.left + box.width / 2) * sx,
+            y: frameBox.top + (box.top + box.height / 2) * sy,
+            top: box.top, left: box.left, width: box.width, height: box.height,
+          };
+        })()`);
+        if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) {
+          throw new Error(`Could not locate Tablet layer ${selector}`);
+        }
+        return point;
+      };
+      const drag = async (selector, dx, dy) => {
+        const point = await targetPoint(selector);
+        await cdp("Input.dispatchMouseEvent", {
+          type: "mouseMoved", x: point.x, y: point.y, button: "none", buttons: 0,
+        });
+        await cdp("Input.dispatchMouseEvent", {
+          type: "mousePressed", x: point.x, y: point.y, button: "left", buttons: 1, clickCount: 1,
+        });
+        await cdp("Input.dispatchMouseEvent", {
+          type: "mouseMoved", x: point.x + dx, y: point.y + dy, button: "left", buttons: 1,
+        });
+        await sleep(180);
+        await cdp("Input.dispatchMouseEvent", {
+          type: "mouseReleased", x: point.x + dx, y: point.y + dy, button: "left", buttons: 0,
+        });
+        await sleep(220);
+        return point;
+      };
+      const clickLayer = async selector => {
+        const point = await targetPoint(selector);
+        await cdp("Input.dispatchMouseEvent", {
+          type: "mouseMoved", x: point.x, y: point.y, button: "none", buttons: 0,
+        });
+        await cdp("Input.dispatchMouseEvent", {
+          type: "mousePressed", x: point.x, y: point.y, button: "left", buttons: 1, clickCount: 1,
+        });
+        await cdp("Input.dispatchMouseEvent", {
+          type: "mouseReleased", x: point.x, y: point.y, button: "left", buttons: 0, clickCount: 1,
+        });
+        await sleep(160);
+        return point;
+      };
+      const readLayer = async (mode, locale) => evaluate(`(async () => {
+        const config = await fetch("/api/admin/book-studio/homepage-studio/config").then(r => r.json());
+        const geometry = config.draft.localized_geometry[${JSON.stringify(locale)}];
+        const positions = geometry.responsive_text_positions?.[${JSON.stringify(mode)}] || {};
+        const pageElements = geometry.page_elements?.[${JSON.stringify(mode)}] || {};
+        const title = document.querySelector("#hsStage")?.contentDocument?.querySelector(
+          '[data-homepage-movable-key="product-text-express-title-0"]'
+        );
+        const image = document.querySelector("#hsStage")?.contentDocument?.querySelector(
+          '[data-homepage-movable-key="product-image-express"]'
+        );
+        const textX = document.querySelector('[data-responsive-text-axis="x"]');
+        const textY = document.querySelector('[data-responsive-text-axis="y"]');
+        const objectX = document.querySelector('#hsInspector input[data-axis="x"]');
+        const objectY = document.querySelector('#hsInspector input[data-axis="y"]');
+        const titleRect = title?.getBoundingClientRect();
+        const imageRect = image?.getBoundingClientRect();
+        return {
+          titlePosition: textX && textY
+            ? {x: Number(textX.value), y: Number(textY.value)}
+            : positions["product:express:title"] || {x: 0, y: 0},
+          titleBox: titleRect ? {left: titleRect.left, top: titleRect.top} : null,
+          imagePosition: objectX && objectY
+            ? {x: Number(objectX.value), y: Number(objectY.value)}
+            : pageElements["product-image-express"] || null,
+          imageBox: imageRect ? {left: imageRect.left, top: imageRect.top} : null,
+          copyEditor: document.querySelector("#hsResponsiveCopy")?.value || null,
+          imagePicker: Boolean(document.querySelector('[data-responsive-image-target="product:express:image"]')),
+        };
+      })()`);
+
+      await setMode("tablet");
+      const titleSelector = '[data-homepage-movable-key="product-text-express-title-0"]';
+      const imageSelector = '[data-homepage-movable-key="product-image-express"]';
+      const spanishTitleBefore = await readLayer("tablet", "es");
+      await drag(titleSelector, 0, -32);
+      const spanishTitleAfter = await readLayer("tablet", "es");
+      if (!spanishTitleAfter.copyEditor) {
+        throw new Error("Clicking and dragging the Spanish product title did not open its editable text controls");
+      }
+      const spanishImageBefore = await readLayer("tablet", "es");
+      await drag(imageSelector, 24, 16);
+      const spanishImageAfter = await readLayer("tablet", "es");
+
+      await setMode("tablet_large");
+      const spanishLargeBefore = await readLayer("tablet_large", "es");
+      await drag(titleSelector, 0, -24);
+      const spanishLargeAfter = await readLayer("tablet_large", "es");
+
+      await setLanguage("en");
+      const englishBefore = await readLayer("tablet_large", "en");
+      await drag(titleSelector, 16, 0);
+      const englishAfter = await readLayer("tablet_large", "en");
+      if (!englishAfter.copyEditor) {
+        throw new Error("Clicking the English product title did not open its editable text controls");
+      }
+      await evaluate(`(() => {
+        const editor = document.querySelector("#hsResponsiveCopy");
+        if (!editor) throw new Error("The Tablet product text editor is missing");
+        editor.focus();
+        editor.select();
+      })()`);
+      await cdp("Input.insertText", { text: "Tablet English edit verified" });
+      await sleep(180);
+      const englishEdited = await evaluate(`document.querySelector("#hsResponsiveCopy")?.value || ""`);
+      await evaluate(`document.querySelector("#hsSave").click()`);
+      await waitFor(
+        () => evaluate(`document.querySelector("#hsStatusText")?.textContent.trim() === "Borrador guardado"`),
+        "saved English Tablet text and content",
+      );
+      const saved = await evaluate(`fetch("/api/admin/book-studio/homepage-studio/config").then(r => r.json())`);
+      const stored = saved.draft.localized_geometry;
+      const savedProduct = saved.draft.product_cards.find(card => card.id === "express");
+
+      await cdp("Page.reload", { ignoreCache: true });
+      activeMode = "desktop";
+      await waitFor(
+        () => evaluate(`(() => {
+          const frame = document.querySelector("#hsStage");
+          return !document.querySelector("#hsOverlay")?.classList.contains("visible") &&
+            frame?.contentDocument?.querySelector("#homepageHero") &&
+            !document.querySelector("#hsSave")?.disabled;
+        })()`),
+        "reloaded editor after saving Tablet product layers",
+        60000,
+      );
+      await setMode("tablet_large");
+      await setLanguage("en");
+      await clickLayer(titleSelector);
+      const reloaded = await readLayer("tablet_large", "en");
+      const response = {
+        spanishTitleBefore: spanishTitleBefore.titlePosition,
+        spanishTitleAfter: spanishTitleAfter.titlePosition,
+        spanishTitleTopBefore: spanishTitleBefore.titleBox?.top,
+        spanishTitleTopAfter: spanishTitleAfter.titleBox?.top,
+        spanishImage: spanishImageAfter.imagePosition,
+        spanishImageDelta: {
+          x: (spanishImageAfter.imagePosition?.x || 0) - (spanishImageBefore.imagePosition?.x || 0),
+          y: (spanishImageAfter.imagePosition?.y || 0) - (spanishImageBefore.imagePosition?.y || 0),
+        },
+        spanishLargeTitleBefore: spanishLargeBefore.titlePosition,
+        spanishLargeTitleAfter: spanishLargeAfter.titlePosition,
+        englishTitleBefore: englishBefore.titlePosition,
+        englishTitleAfter: englishAfter.titlePosition,
+        englishTitleEdited: savedProduct?.title?.en,
+        englishInputAfterTyping: englishEdited,
+        spanishTabletSaved: stored.es.page_elements.tablet["product-image-express"],
+        spanishTabletLargeY: stored.es.responsive_text_positions.tablet_large["product:express:title"]?.y,
+        englishTabletLargeY: stored.en.responsive_text_positions.tablet_large["product:express:title"]?.y,
+        reloadedCopy: reloaded.copyEditor,
+        reloadedY: reloaded.titlePosition.y,
+        imagePickerVisible: spanishImageAfter.imagePicker,
+      };
+      process.stdout.write(`${JSON.stringify(response)}\n`);
       return;
     }
     if (flowMode === "christmas-locale-geometry") {
