@@ -3552,7 +3552,7 @@
    function selectPageObject(el,productPart){
     const key=el&&el.getAttribute('data-homepage-movable-key');
     if(!key||!state.configLoaded||!state.frameReady)return;
-      if(!currentIsDesktop()&&key.indexOf('product-text-')===0){
+      if(['tablet','tablet_large'].includes(state.mode)&&key.indexOf('product-text-')===0){
         const responsiveTarget=responsiveTextTargetFromElement(el);
         if(responsiveTarget){selectResponsiveTextTarget(responsiveTarget);return}
       }
@@ -4024,9 +4024,11 @@
      bindMovableObjects();
      d.addEventListener('pointerdown',e=>{
        const faqButtonText=e.target.closest&&e.target.closest('[data-homepage-page-text-key="faq_button_label"]');
+        const productTextLayer=e.target.closest&&e.target.closest('[data-homepage-movable-key^="product-text-"]');
+        const tabletProductText=productTextLayer&&['tablet','tablet_large'].includes(state.mode);
        if(!currentIsDesktop()&&canEditCurrentMode()&&state.configLoaded&&state.frameReady&&(e.button===undefined||e.button===0)){
          const target=responsiveTextTargetFromElement(e.target);
-            if(target&&!faqButtonText){
+            if(target&&!faqButtonText&&(!productTextLayer||tabletProductText)){
            e.preventDefault();e.stopPropagation();
            if(responsiveTextIsLocked(target))return;
            selectResponsiveTextTarget(target);
@@ -4222,7 +4224,9 @@
        if(suppressCanvasClick){e.preventDefault();e.stopImmediatePropagation();suppressCanvasClick=false;return}
        if(e.target.closest&&e.target.closest('#mmg-lightbox'))return;
        if(!currentIsDesktop()){
-           const text=responsiveTextTargetFromElement(e.target);
+           const productTextLayer=e.target.closest&&e.target.closest('[data-homepage-movable-key^="product-text-"]');
+           const tabletProductText=productTextLayer&&['tablet','tablet_large'].includes(state.mode);
+           const text=productTextLayer&&!tabletProductText?null:responsiveTextTargetFromElement(e.target);
          if(text){e.preventDefault();e.stopPropagation();selectResponsiveTextTarget(text);return}
        }
        const block=e.target.closest&&e.target.closest('[data-homepage-block-id]');
