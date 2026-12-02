@@ -99,9 +99,10 @@
     const mobileStudioComposition = document.body?.dataset.homepageStudioPreview === "true" &&
       (mode === "mobile_large" || mode === "mobile_small");
     const tabletComposition = mode === "tablet" || mode === "tablet_large";
+    const publicTabletSource = tabletComposition && document.body?.dataset.homepageStudioPreview !== "true";
 
     installProductCardRefresh();
-    if (!responsive) {
+    if (!responsive || publicTabletSource) {
       restoreOriginalPosition("image", image);
       restoreOriginalPosition("help", help);
       restoreOriginalPosition("how-it-works", howItWorks);
